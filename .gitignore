@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.db*
+*.sqlite*
+*.pdf
+*.docx
+*简历*
+.env*
+*.zip
+verification.txt

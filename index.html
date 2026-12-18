@@ -1,0 +1,80 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TicketLab · 订单实验台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#162b42;font:16px/1.65 system-ui,sans-serif}main{max-width:980px;margin:auto;padding:4vw}header,section{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}h1{letter-spacing:-1px;margin:0}article{padding:24px;background:white;border:1px solid #dde3eb;border-radius:16px;margin:22px 0}section b{font-size:27px;display:block}small,p{color:#536780}button,a{font:inherit;color:#006655}button{background:#e1f5ef;border:0;border-radius:8px;padding:8px 14px;cursor:pointer;margin:4px}button:first-child{background:#066557;color:white}button:disabled{opacity:.55}table{width:100%;text-align:left;white-space:nowrap}td,th{padding:9px;border-bottom:1px solid #edf0f4}#msg{display:block;color:#994309;padding:10px 0}article{overflow:auto}
+</style><main><header><h1>TicketLab</h1><a href="/docs">API 文档 ↗</a></header>
+<p>本机模拟 · 每场 3 张票 · 锁票 30 秒 · 无真实支付</p>
+<article><section id="stats"></section><hr style="border:1px solid #eef2f6">
+<div><button onclick="run(create)">新开一场</button><button onclick="run(burst)">10 人抢票</button><button onclick="run(clean)">释放过期订单</button></div>
+<output id="msg" aria-live="polite">先新开一场，然后模拟抢票。</output></article>
+<article><b>订单与支付流水</b><p>点击付款后，重试同一流水，再试新流水。保留一张未付订单，30 秒后再付款观察结果。</p>
+<table><thead><tr><th>订单</th><th>状态</th><th>已受理 / 待退款</th><th>模拟回调</th></tr></thead><tbody id="rows"></tbody></table></article>
+<article><b>退款故障演练 · 全部场次</b>
+<p>对同一已付订单点「新流水」生成退款任务。点「模拟回执丢失」，观察渠道已处理、本地未确认。等 5 秒后重试。每次处理全局最早到期的一条任务。</p>
+<div><button onclick="run(()=>work('lost_ack'))">模拟回执丢失</button><button onclick="run(()=>work('ok'))">处理 / 重试</button><button onclick="run(()=>work('timeout'))">模拟超时</button><button onclick="run(async()=> '对账已刷新')">刷新对账</button></div>
+<output id="ledger" aria-live="polite"></output><div id="tasks"></div></article>
+<article><b>异常复核 · 本场</b><p>连续超时三次进入人工复核。确认渠道状态后填写原因，重新入队。不会直接修改退款结果。</p><div id="review"></div><ol id="history"></ol></article>
+<small>订单表的待退款数是原始登记笔数，处理状态看下方任务。全部为模拟数据，无真实资金。超时在写入或手动释放时处理。</small></main>
+<script>
+const el=id=>document.getElementById(id), key=()=>crypto.randomUUID()
+let path=localStorage.show, busy=false
+async function api(url,body){
+ const r=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
+ const data=await r.json()
+ if(!r.ok)throw Error(data.detail)
+ return data
+}
+async function run(fn){
+ if(busy)return
+ busy=true
+ try{if(!path&&fn!==create)throw Error('请先新开一场');el('msg').textContent=await fn();await refresh()}
+ catch(e){el('msg').textContent=e.message}finally{busy=false}
+}
+async function create(){path='/shows/'+(await api('/shows',{capacity:3,ttl:30})).id;localStorage.show=path;return '场次已创建'}
+async function burst(){
+ const a=await Promise.allSettled(Array.from({length:10},()=>api(path+'/orders',{buyer:key(),token:key()})))
+ const ok=a.filter(x=>x.status==='fulfilled').length, sold=a.filter(x=>x.reason?.message==='售罄').length
+ return '成功 '+ok+' · 售罄 '+sold+' · 其他异常 '+(10-ok-sold)
+}
+async function clean(){return '已释放 '+(await api(path+'/release',{})).released+' 张'}
+async function work(mode){
+ const r=await api('/refunds/step',{mode})
+ return ({idle:'暂无到期任务',lost_ack:'渠道成功，本地未确认',READY:'超时，等待重试',REVIEW:'需人工复核',DONE:r.applied?'已处理':'渠道已去重，确认成功',stale:'旧回执已忽略'})[r.result]
+}
+async function payment(id,again){
+ const r=await api('/orders/'+id+'/payments',{ref:again?'first-'+id:key()})
+ return r.result==='ACCEPTED'?'已受理该流水，重复回调不重复出票':'已登记待退款'
+}
+async function refresh(){
+ if(!path)return
+ const d=await api(path)
+ const a=await api('/reconcile')
+ el('review').replaceChildren()
+ el('history').replaceChildren()
+ for(const f of d.refunds.filter(x=>x.status==='REVIEW')){
+  const row=document.createElement('p'),box=document.createElement('input'),btn=document.createElement('button')
+  row.textContent=f.ref+' · 第 '+f.attempt+' 次 '
+  box.placeholder='复核依据，至少 3 字';box.maxLength=160
+  btn.textContent='记录并重试'
+  btn.onclick=()=>run(async()=>{
+   if(box.value.trim().length<3)return '请先填写复核依据'
+   const r=await api('/refunds/'+f.ref+'/retry',{attempt:f.attempt,reason:box.value})
+   return r.replayed?'该次复核已登记':'已重新入队，可点击处理 / 重试'
+  })
+  row.append(box,btn);el('review').append(row)
+ }
+ if(!el('review').childElementCount)el('review').textContent='暂无待复核任务'
+ for(const v of d.reviews){
+  const li=document.createElement('li')
+  li.textContent=new Date(v.reviewed*1000).toLocaleString()+' · '+v.ref.slice(0,8)+' · 第 '+v.attempt+' 次 · '+v.reason
+  el('history').append(li)
+ }
+ el('ledger').textContent='本地任务 '+a.local_count+' · 渠道入账 '+a.channel_count+' · 未确认 '+a.unconfirmed.length+' · 待处理 '+a.waiting.length+' · 渠道缺失 '+a.missing.length+' · 未知流水 '+a.unknown.length
+ el('tasks').textContent='本场任务　'+(d.refunds.map(f=>f.ref.slice(0,8)+' / '+f.status+' / 尝试 '+f.attempt+' 次').join('，')||'暂无')
+ el('stats').innerHTML=['场次','余票','库存校验','支付校验'].map((s,i)=>s+'<b>'+['#'+d.id,d.left_count,d.inventory_ok?'通过':'异常',d.payments_ok?'通过':'异常'][i]+'</b>').map(s=>'<div>'+s+'</div>').join('')
+ el('rows').innerHTML=d.orders.map(o=>{
+ const rs=d.receipts.filter(r=>r.order_id===o.id), n=rs.filter(r=>r.result==='ACCEPTED').length
+ return '<tr><td>#'+o.id+'</td><td>'+({HELD:'锁定中',EXPIRED:'已过期',PAID:'已付款'})[o.state]+'</td><td>'+n+' / '+(rs.length-n)+'</td><td><button onclick="run(()=>payment('+o.id+',true))">'+(rs.some(r=>r.ref==='first-'+o.id)?'重试原流水':'付款')+'</button><button onclick="run(()=>payment('+o.id+',false))">新流水</button></td></tr>'
+ }).join('')
+}
+refresh().catch(()=>el('msg').textContent='请新开一场')
+</script></html>

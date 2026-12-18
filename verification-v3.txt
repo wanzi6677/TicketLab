@@ -1,0 +1,13 @@
+round 1: 100 requests / 20 workers / 10 orders / 90 sold out
+round 2: 100 requests / 20 workers / 10 orders / 90 sold out
+round 3: 100 requests / 20 workers / 10 orders / 90 sold out
+20 retries -> 1 order; 20 callbacks -> 1 receipt; conflicts OK
+late callback + cleanup: released once; replacement order OK
+lost ack + 8 competing workers -> 1 deduplicated confirmation; 2/2 matched
+worker exit 72 after channel commit; new process recovered without a duplicate
+expired lease: late acknowledgement rejected; newer confirmation preserved
+8 review retries -> 1 audit entry; fresh retry budget; stale replay harmless
+retry backoff, manual review and channel differences OK
+task failure -> receipt rolled back
+injected insert failure -> HTTP 500; inventory rolled back
+deliberate discrepancy detected; PASS
