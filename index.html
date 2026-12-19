@@ -69,7 +69,31 @@ async function refresh(){
   el('history').append(li)
  }
  el('ledger').textContent='本地任务 '+a.local_count+' · 渠道入账 '+a.channel_count+' · 未确认 '+a.unconfirmed.length+' · 待处理 '+a.waiting.length+' · 渠道缺失 '+a.missing.length+' · 未知流水 '+a.unknown.length
- el('tasks').textContent='本场任务　'+(d.refunds.map(f=>f.ref.slice(0,8)+' / '+f.status+' / 尝试 '+f.attempt+' 次').join('，')||'暂无')
+ el('tasks').textContent=d.refunds.length?'本场任务':'本场暂无退款任务'
+ for(const f of d.refunds){
+  const row=document.createElement('p'),btn=document.createElement('button'),result=document.createElement('output')
+  row.textContent=f.ref.slice(0,8)+' · '+f.status+' · 尝试 '+f.attempt+' 次 '
+  btn.textContent='只读诊断'
+  btn.onclick=async()=>{
+   btn.disabled=true
+   result.textContent='正在核对…'
+   try{
+    const v=await api('/refunds/'+encodeURIComponent(f.ref)+'/diagnosis')
+    const advice={
+     waiting:'等待处理或正在处理，请稍后刷新。',
+     review:'已转人工，请先核对渠道记录再复核。',
+     unconfirmed:'渠道已入账，本地未确认。请核对原流水，避免重复退款。',
+     matched:'两边记录一致，退款已完成。',
+     missing:'本地已完成，渠道缺少记录，请复查账本。',
+     unknown:'渠道存在未知流水，请人工核对。'
+    }
+    result.textContent=(advice[v.diagnosis]||'状态未知，请重新核对。')+' 流水 '+v.ref
+   }catch{result.textContent='暂时无法核实，请刷新对账后重试。'}
+   finally{btn.disabled=false}
+  }
+  row.append(btn,result)
+  el('tasks').append(row)
+ }
  el('stats').innerHTML=['场次','余票','库存校验','支付校验'].map((s,i)=>s+'<b>'+['#'+d.id,d.left_count,d.inventory_ok?'通过':'异常',d.payments_ok?'通过':'异常'][i]+'</b>').map(s=>'<div>'+s+'</div>').join('')
  el('rows').innerHTML=d.orders.map(o=>{
  const rs=d.receipts.filter(r=>r.order_id===o.id), n=rs.filter(r=>r.result==='ACCEPTED').length
