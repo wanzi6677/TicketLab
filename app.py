@@ -236,6 +236,26 @@ def step(body: Step):
     return deliver(body.mode)
 
 
+@app.get("/refunds/{ref}/diagnosis")
+def diagnose(ref: str):
+    with closing(connect()) as db:
+        job = db.execute("SELECT status,attempt FROM refunds WHERE ref=?", (ref,)).fetchone()
+    try:
+        settled = settlement.is_settled(DB, ref)
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(503, "Channel ledger unavailable") from exc
+    if not job and not settled:
+        raise HTTPException(404, "Refund not found")
+    status, attempt = job if job else (None, None)
+    if status == "DONE":
+        diagnosis = "matched" if settled else "missing"
+    elif settled:
+        diagnosis = "unconfirmed" if job else "unknown"
+    else:
+        diagnosis = "review" if status == "REVIEW" else "waiting"
+    return dict(ref=ref, status=status, attempt=attempt, settled=settled, diagnosis=diagnosis)
+
+
 @app.get("/reconcile")
 def reconcile():
     # Independent snapshots: concurrent writes can cause transient differences.

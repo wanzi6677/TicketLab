@@ -82,9 +82,21 @@ def check(c, db):
             cx.execute("UPDATE refunds SET due=0 WHERE status='READY'")
         cx.close()
 
+    def diagnose(ref):
+        r = c.get(f'/refunds/{ref}/diagnosis')
+        r.raise_for_status()
+        return r.json()
+
+    assert diagnose('late')['diagnosis']=='waiting'
+    assert not Path(db+'.channel.db').exists()
+    assert c.get('/refunds/absent/diagnosis').status_code==404
     assert ledger()['waiting']==['late','second']
     lost = step('lost_ack')
     assert lost['applied']==1 and ledger()['unconfirmed']==[lost['ref']]
+    for _ in range(2):
+        assert diagnose(lost['ref'])==dict(ref=lost['ref'],status='READY',attempt=1,
+                                           settled=True,diagnosis='unconfirmed')
+    assert ledger()['unconfirmed']==[lost['ref']]
     assert step('ok')['applied']==1
     assert step('ok')['result']=='idle'
     due()
@@ -140,6 +152,7 @@ assert app.deliver()['result']=='stale'
         assert step('ok')['result']=='idle'
         due()
     assert ledger()['waiting']==['broken']
+    assert diagnose('broken')['diagnosis']=='review'
     route='/refunds/broken/retry'
     assert c.post(route,json=dict(attempt=3,reason='   ')).status_code==422
     assert c.post(route,json=dict(attempt=2,reason='old version')).status_code==409
@@ -157,6 +170,10 @@ assert app.deliver()['result']=='stale'
         cx.execute("UPDATE settled SET ref='unexpected' WHERE ref='late'")
     cx.close()
     assert ledger()['missing']==['late'] and ledger()['unknown']==['unexpected']
+    assert diagnose('late')['diagnosis']=='missing'
+    assert diagnose('unexpected')['diagnosis']=='unknown'
+    assert diagnose('broken')['diagnosis']=='matched'
+    print('read-only refund diagnosis: six cases and absent ref OK')
     print('retry backoff, manual review and channel differences OK')
     with sqlite3.connect(db) as cx:
         cx.execute("""CREATE TRIGGER block_task BEFORE INSERT ON refunds
@@ -178,6 +195,10 @@ assert app.deliver()['result']=='stale'
         conn.execute("UPDATE shows SET left_count=0 WHERE id=?", (int(s.split('/')[-1]),))
     conn.close()
     assert not c.get(s).json()['inventory_ok']
+    with sqlite3.connect(db+'.channel.db') as cx:
+        cx.execute("ALTER TABLE settled RENAME TO unavailable")
+    cx.close()
+    assert c.get('/refunds/broken/diagnosis').status_code==503
     print('deliberate discrepancy detected; PASS')
 
 
