@@ -190,7 +190,11 @@ def retry(ref: str, body: Review):
         raise HTTPException(422, "请填写复核依据")
     with transaction() as db:
         row = one(db,"SELECT status,attempt FROM refunds WHERE ref=?",ref)
-        if db.execute("SELECT 1 FROM reviews WHERE ref=? AND attempt=?",(ref,body.attempt)).fetchone():
+        prior = db.execute("SELECT reason FROM reviews WHERE ref=? AND attempt=?",
+                           (ref,body.attempt)).fetchone()
+        if prior is not None:
+            if prior["reason"] != reason:
+                raise HTTPException(409, "该版本已有不同的复核依据，请核对原记录")
             return {"replayed": True}
         if row["status"] != "REVIEW" or row["attempt"] != body.attempt:
             raise HTTPException(409, "任务状态或版本已变化")

@@ -160,10 +160,18 @@ assert app.deliver()['result']=='stale'
         reviews=list(pool.map(lambda _: post(route,attempt=3,reason='verified channel'),range(8)))
     assert sum(not x['replayed'] for x in reviews)==1
     assert len(audit(s)['reviews'])==1
+    assert post(route,attempt=3,reason='  verified channel  ')['replayed']
+    conflict = dict(attempt=3, reason='different evidence')
+    assert c.post(route,json=conflict).status_code==409
+    assert diagnose('broken')['status']=='READY'
     assert step('timeout')['result']=='READY'
     due()
     assert step('ok')['result']=='DONE'
     assert post(route,attempt=3,reason='verified channel')['replayed']
+    assert c.post(route,json=conflict).status_code==409
+    assert [v['reason'] for v in audit(s)['reviews']]==['verified channel']
+    assert diagnose('broken')['status']=='DONE'
+    print('review reason conflict rejected before and after completion')
     assert step('ok')['result']=='idle' and ledger()['waiting']==[]
     print('8 review retries -> 1 audit entry; fresh retry budget; stale replay harmless')
     with sqlite3.connect(db+'.channel.db') as cx:
